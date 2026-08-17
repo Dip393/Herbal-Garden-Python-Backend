@@ -1,109 +1,220 @@
-from flask import Flask, jsonify, request
-from flask_cors import CORS
-import argostranslate.package
-import argostranslate.translate
+# =========================================================
+# IMPORTANT:
+# Set Argos Translate sentence boundary detection BEFORE
+# importing argostranslate.
+#
+# This prevents Argos from trying to use Stanza resources
+# from GitHub during translation.
+# =========================================================
+
 import os
 
+os.environ["ARGOS_CHUNK_TYPE"] = "MINISBD"
+
+
+from flask import Flask, jsonify, request
+from flask_cors import CORS
+
+import argostranslate.package
+import argostranslate.translate
+
+
+# =========================================================
+# Flask App
+# =========================================================
+
 app = Flask(__name__)
+
+# Enable CORS
 CORS(app)
 
 
-# ---------------------------------------------------------
-# Install required translation packages
-# ---------------------------------------------------------
-def install_translation_package(from_code, to_code):
-    """
-    Make sure the requested Argos translation package
-    is installed.
-    """
+# =========================================================
+# Install / Load Translation Package
+# =========================================================
 
-    # First check whether translation is already installed
-    installed_languages = argostranslate.translate.get_installed_languages()
+def setup_translation(from_code="en", to_code="bn"):
 
-    from_lang = next(
-        (lang for lang in installed_languages if lang.code == from_code),
-        None
-    )
+    print("=" * 50)
+    print(f"Setting up translation: {from_code} -> {to_code}")
+    print("=" * 50)
 
-    to_lang = next(
-        (lang for lang in installed_languages if lang.code == to_code),
-        None
-    )
+    # -----------------------------------------------------
+    # Clear cached language information
+    # -----------------------------------------------------
 
-    if from_lang and to_lang:
-        translation = from_lang.get_translation(to_lang)
-
-        if translation is not None:
-            return translation
-
-    # Update package index
-    print(f"Updating Argos package index for {from_code} -> {to_code}...")
-
-    argostranslate.package.update_package_index()
-
-    # Get available packages
-    available_packages = argostranslate.package.get_available_packages()
-
-    # Find required package
-    matching_packages = [
-        pkg
-        for pkg in available_packages
-        if pkg.from_code == from_code
-        and pkg.to_code == to_code
-    ]
-
-    if not matching_packages:
-        raise Exception(
-            f"No Argos translation package available for "
-            f"{from_code} -> {to_code}"
-        )
-
-    package_to_install = matching_packages[0]
-
-    print(
-        f"Installing translation package: "
-        f"{package_to_install.from_name} -> "
-        f"{package_to_install.to_name}"
-    )
-
-    # Download package
-    download_path = package_to_install.download()
-
-    # Install package
-    argostranslate.package.install_from_path(download_path)
-
-    # Clear Argos language cache
     argostranslate.translate.get_installed_languages.cache_clear()
 
-    # Load languages again
-    installed_languages = argostranslate.translate.get_installed_languages()
+    # -----------------------------------------------------
+    # Check installed translation packages
+    # -----------------------------------------------------
+
+    installed_packages = (
+        argostranslate.package.get_installed_packages()
+    )
+
+    package_exists = any(
+        pkg.type == "translate"
+        and pkg.from_code == from_code
+        and pkg.to_code == to_code
+        for pkg in installed_packages
+    )
+
+    # -----------------------------------------------------
+    # Install package if not already installed
+    # -----------------------------------------------------
+
+    if not package_exists:
+
+        print(
+            f"Translation package not found."
+        )
+
+        print(
+            f"Installing {from_code} -> {to_code}"
+        )
+
+        # Update Argos package index
+        argostranslate.package.update_package_index()
+
+        # Get available packages
+        available_packages = (
+            argostranslate.package.get_available_packages()
+        )
+
+        # Find requested language pair
+        matching_packages = [
+            pkg
+            for pkg in available_packages
+            if pkg.from_code == from_code
+            and pkg.to_code == to_code
+        ]
+
+        if not matching_packages:
+
+            raise Exception(
+                f"No Argos translation package available "
+                f"for {from_code} -> {to_code}"
+            )
+
+        package_to_install = matching_packages[0]
+
+        print(
+            f"Downloading: "
+            f"{package_to_install.from_name} -> "
+            f"{package_to_install.to_name}"
+        )
+
+        # Download package
+        download_path = package_to_install.download()
+
+        print(
+            "Installing downloaded translation package..."
+        )
+
+        # Install package
+        argostranslate.package.install_from_path(
+            download_path
+        )
+
+        print(
+            "Translation package installed successfully."
+        )
+
+    else:
+
+        print(
+            f"Translation package already installed: "
+            f"{from_code} -> {to_code}"
+        )
+
+    # -----------------------------------------------------
+    # Clear language cache again after installation
+    # -----------------------------------------------------
+
+    argostranslate.translate.get_installed_languages.cache_clear()
+
+    # -----------------------------------------------------
+    # Load installed languages
+    # -----------------------------------------------------
+
+    installed_languages = (
+        argostranslate.translate.get_installed_languages()
+    )
+
+    print(
+        "Installed languages:",
+        [
+            language.code
+            for language in installed_languages
+        ]
+    )
+
+    # -----------------------------------------------------
+    # Find source language
+    # -----------------------------------------------------
 
     from_lang = next(
-        (lang for lang in installed_languages if lang.code == from_code),
+        (
+            language
+            for language in installed_languages
+            if language.code == from_code
+        ),
         None
     )
+
+    # -----------------------------------------------------
+    # Find target language
+    # -----------------------------------------------------
 
     to_lang = next(
-        (lang for lang in installed_languages if lang.code == to_code),
+        (
+            language
+            for language in installed_languages
+            if language.code == to_code
+        ),
         None
     )
 
-    if not from_lang:
+    # -----------------------------------------------------
+    # Validate source language
+    # -----------------------------------------------------
+
+    if from_lang is None:
+
         raise Exception(
-            f"Source language '{from_code}' was not loaded."
+            f"Source language '{from_code}' "
+            f"is not installed."
         )
 
-    if not to_lang:
+    # -----------------------------------------------------
+    # Validate target language
+    # -----------------------------------------------------
+
+    if to_lang is None:
+
         raise Exception(
-            f"Target language '{to_code}' was not loaded."
+            f"Target language '{to_code}' "
+            f"is not installed."
         )
 
-    translation = from_lang.get_translation(to_lang)
+    # -----------------------------------------------------
+    # Get translation object
+    # -----------------------------------------------------
+
+    translation = from_lang.get_translation(
+        to_lang
+    )
+
+    # -----------------------------------------------------
+    # Validate translation object
+    # -----------------------------------------------------
 
     if translation is None:
+
         raise Exception(
-            f"Translation object could not be created for "
-            f"{from_code} -> {to_code}"
+            f"No direct translation route found "
+            f"for {from_code} -> {to_code}"
         )
 
     print(
@@ -111,92 +222,210 @@ def install_translation_package(from_code, to_code):
         f"{from_code} -> {to_code}"
     )
 
+    print(
+        "Argos chunk type:",
+        os.environ.get(
+            "ARGOS_CHUNK_TYPE"
+        )
+    )
+
     return translation
 
 
-# ---------------------------------------------------------
-# Translate helper
-# ---------------------------------------------------------
+# =========================================================
+# Translate Individual Fields
+# =========================================================
+
 def translate_field(field, translation):
 
+    # -----------------------------------------------------
+    # String
+    # -----------------------------------------------------
+
     if isinstance(field, str):
+
         return translation.translate(field)
 
+    # -----------------------------------------------------
+    # List
+    # -----------------------------------------------------
+
     elif isinstance(field, list):
-        return [
-            translation.translate(item)
-            if isinstance(item, str)
-            else item
-            for item in field
-        ]
+
+        translated_list = []
+
+        for item in field:
+
+            if isinstance(item, str):
+
+                translated_list.append(
+                    translation.translate(item)
+                )
+
+            else:
+
+                translated_list.append(item)
+
+        return translated_list
+
+    # -----------------------------------------------------
+    # Dictionary
+    # -----------------------------------------------------
 
     elif isinstance(field, dict):
-        return {
-            key: translate_field(value, translation)
-            for key, value in field.items()
-        }
+
+        translated_dict = {}
+
+        for key, value in field.items():
+
+            translated_dict[key] = translate_field(
+                value,
+                translation
+            )
+
+        return translated_dict
+
+    # -----------------------------------------------------
+    # Other data types
+    # -----------------------------------------------------
 
     return field
 
 
-# ---------------------------------------------------------
+# =========================================================
 # Translation API
-# ---------------------------------------------------------
-@app.route('/translate', methods=['POST'])
+# =========================================================
+
+@app.route(
+    '/translate',
+    methods=['POST']
+)
 def translate_text():
 
     try:
 
-        data = request.get_json(silent=True)
+        # -------------------------------------------------
+        # Read JSON body
+        # -------------------------------------------------
+
+        data = request.get_json(
+            silent=True
+        )
 
         if not data:
+
             return jsonify({
-                "error": "Request body is empty or invalid JSON"
+                "error":
+                    "Request body is empty "
+                    "or invalid JSON"
             }), 400
 
-        if 'plantDetails' not in data:
+        # -------------------------------------------------
+        # Get request data
+        # -------------------------------------------------
+
+        plant_details = data.get(
+            "plantDetails"
+        )
+
+        from_code = data.get(
+            "from_code"
+        )
+
+        to_code = data.get(
+            "to_code"
+        )
+
+        # -------------------------------------------------
+        # Validate plant details
+        # -------------------------------------------------
+
+        if plant_details is None:
+
             return jsonify({
-                "error": "Missing 'plantDetails' in request body"
+                "error":
+                    "Missing 'plantDetails'"
             }), 400
 
-        if 'from_code' not in data:
+        # -------------------------------------------------
+        # Validate source language
+        # -------------------------------------------------
+
+        if not from_code:
+
             return jsonify({
-                "error": "Missing 'from_code' in request body"
+                "error":
+                    "Missing 'from_code'"
             }), 400
 
-        if 'to_code' not in data:
+        # -------------------------------------------------
+        # Validate target language
+        # -------------------------------------------------
+
+        if not to_code:
+
             return jsonify({
-                "error": "Missing 'to_code' in request body"
+                "error":
+                    "Missing 'to_code'"
             }), 400
 
-        plant_details = data['plantDetails']
+        # -------------------------------------------------
+        # Log request
+        # -------------------------------------------------
 
-        from_code = data['from_code']
-        to_code = data['to_code']
+        print("=" * 50)
 
         print(
-            f"Translation request: "
+            f"Translation request received: "
             f"{from_code} -> {to_code}"
         )
 
+        print(
+            "ARGOS_CHUNK_TYPE:",
+            os.environ.get(
+                "ARGOS_CHUNK_TYPE"
+            )
+        )
+
+        print("=" * 50)
+
+        # -------------------------------------------------
         # Get translation object
-        translation = install_translation_package(
+        # -------------------------------------------------
+
+        translation = setup_translation(
             from_code,
             to_code
         )
 
-        # Fields that need translation
+        # -------------------------------------------------
+        # Fields that should be translated
+        # -------------------------------------------------
+
         fields_to_translate = [
+
             'plantType',
+
             'description',
+
             'medicinalUses',
+
             'category',
+
             'composition',
+
             'usageProcedure',
+
             'cultivationMethods',
+
             'precautions',
+
             'region'
         ]
+
+        # -------------------------------------------------
+        # Translate fields
+        # -------------------------------------------------
 
         translated_details = {}
 
@@ -204,48 +433,129 @@ def translate_text():
 
             if field in plant_details:
 
-                translated_details[field] = translate_field(
-                    plant_details[field],
-                    translation
+                print(
+                    f"Translating field: {field}"
+                )
+
+                translated_details[field] = (
+                    translate_field(
+                        plant_details[field],
+                        translation
+                    )
                 )
 
             else:
 
-                translated_details[field] = plant_details.get(field)
+                translated_details[field] = None
+
+        # -------------------------------------------------
+        # Successful response
+        # -------------------------------------------------
+
+        print(
+            "Translation completed successfully."
+        )
 
         return jsonify({
-            "translatedDetails": translated_details,
-            "source_language": from_code,
-            "target_language": to_code
+
+            "translatedDetails":
+                translated_details,
+
+            "source_language":
+                from_code,
+
+            "target_language":
+                to_code
+
         }), 200
+
+    # -----------------------------------------------------
+    # Error handling
+    # -----------------------------------------------------
 
     except Exception as e:
 
-        print("Translation error:", str(e))
+        print("=" * 60)
+
+        print(
+            "TRANSLATION ERROR:"
+        )
+
+        print(
+            repr(e)
+        )
+
+        print("=" * 60)
 
         return jsonify({
-            "error": str(e)
+
+            "error":
+                str(e)
+
         }), 500
 
 
-# ---------------------------------------------------------
-# Health check
-# ---------------------------------------------------------
-@app.route('/', methods=['GET'])
+# =========================================================
+# Health Check
+# =========================================================
+
+@app.route(
+    '/',
+    methods=['GET']
+)
 def home():
 
     return jsonify({
-        "status": "success",
-        "message": "Herbal Garden Translation API is running"
+
+        "status":
+            "success",
+
+        "message":
+            "Herbal Garden Translation API is running",
+
+        "translation_engine":
+            "Argos Translate",
+
+        "chunk_type":
+            os.environ.get(
+                "ARGOS_CHUNK_TYPE"
+            )
+
     })
 
 
-# ---------------------------------------------------------
-# Start server
-# ---------------------------------------------------------
+# =========================================================
+# Start Server
+# =========================================================
+
 if __name__ == '__main__':
 
-    port = int(os.environ.get('PORT', 9000))
+    # Render provides PORT
+    port = int(
+        os.environ.get(
+            'PORT',
+            9000
+        )
+    )
+
+    print("=" * 60)
+
+    print(
+        "Herbal Garden Translation Backend"
+    )
+
+    print(
+        f"Port: {port}"
+    )
+
+    print(
+        "Argos Chunk Type:",
+        os.environ.get(
+            "ARGOS_CHUNK_TYPE"
+        )
+    )
+
+    print("=" * 60)
 
     app.run(
         host='0.0.0.0',
